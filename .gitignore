@@ -1,0 +1,21 @@
+*.user
+*.suo
+*.VC.db*
+*.shader_inc
+*.vspscc
+*.opensdf
+*.sdf
+*.ipch
+*.cache
+*.tlog
+*.lastbuildstate
+*.ilk
+*.log
+* - Copy*.*
+Build_VS*
+*.vs
+Build
+build
+.vscode
+.claude
+Packages
