@@ -293,10 +293,10 @@ void build_parent_clusters(
     }
 
     simplifier.simplify((Cluster::cluster_size-2)*(cluster_group.clusters.size()/2));
-    pos.resize(simplifier.remaining_num_vert());
-    idx.resize(simplifier.remaining_num_tri()*3);
+    pos.resize(simplifier.remainingNumVert());
+    idx.resize(simplifier.remainingNumTri()*3);
 
-    max_parent_lod_error=max(max_parent_lod_error,sqrt(simplifier.max_error()));
+    max_parent_lod_error=max(max_parent_lod_error,sqrt(simplifier.maxError()));
 
     Graph edge_link,graph;
     build_adjacency_edge_link(pos,idx,edge_link);

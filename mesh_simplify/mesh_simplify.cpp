@@ -1,116 +1,8 @@
 ﻿#include "mesh_simplify.h"
-#include "bit_array.h"
-#include "hash_table.h"
-#include "heap.h"
-#include <util/vec_math.h>
-#include <vector>
-#include <assert.h>
-#include <algorithm>
-#include "mesh/mesh_util.h"
 
 using namespace std;
 
-struct Quadric{
-    f64 a2,b2,c2,d2;
-    f64 ab,ac,ad;
-    f64 bc,bd,cd;
-    Quadric(){memset(this,0,sizeof(f64)*10);}
-    Quadric(dvec3 p0,dvec3 p1,dvec3 p2){
-        dvec3 n=normalize(cross(p1-p0,p2-p0));
-        auto[a,b,c]=n;
-        f64 d=-dot(n,p0);
-        a2=a*a,b2=b*b,c2=c*c,d2=d*d;
-        ab=a*b,ac=a*c,ad=a*d;
-        bc=b*c,bd=b*d,cd=c*d;
-    }
-    void add(Quadric b){
-        f64* t1=(f64*)this;
-        f64* t2=(f64*)&b;
-        for(u32 i=0;i<10;i++) t1[i]+=t2[i];
-    }
-    bool get(vec3& p){
-        dmat4 m,inv;
-        m.set_col(0,{a2,ab,ac,0});
-        m.set_col(1,{ab,b2,bc,0});
-        m.set_col(2,{ac,bc,c2,0});
-        m.set_col(3,{ad,bd,cd,1});
-        if(!invert(m,inv)) return false;
-        dvec4 v=inv.col[3];
-        p={(f32)v.x,(f32)v.y,(f32)v.z};
-        return true;
-    }
-    f32 evaluate(vec3 p){
-        f32 res=a2*p.x*p.x+2*ab*p.x*p.y+2*ac*p.x*p.z+2*ad*p.x
-            +b2*p.y*p.y+2*bc*p.y*p.z+2*bd*p.y
-            +c2*p.z*p.z+2*cd*p.z+d2;
-        return res<=0.f?0.f:res;
-    }
-};
-
-class MeshSimplifierImpl final: public MeshSimplifier {
-public:
-    u32 num_vert;
-    u32 num_index;
-    u32 num_tri;
-
-    vec3* verts;
-    u32* indexes;
-
-    HashTable vert_ht;
-    HashTable corner_ht;
-    vector<u32> vert_refs;
-    vector<u8> flags;
-    BitArray tri_removed;
-
-    enum flag{
-        AdjMask=1,
-        LockMask=2
-    };
-
-    vector<pair<vec3,vec3>> edges;
-    HashTable edge0_ht;
-    HashTable edge1_ht;
-    Heap heap;
-
-    vector<u32> move_vert;
-    vector<u32> move_corner;
-    vector<u32> move_edge;
-    vector<u32> reevaluate_edge;
-
-    vector<Quadric> tri_quadrics;
-
-    f32 max_error;
-    u32 remaining_num_vert;
-    u32 remaining_num_tri;
-
-    MeshSimplifierImpl(vec3* verts,u32 num_vert,u32* indexes,u32 num_index);
-    ~MeshSimplifierImpl(){}
-
-    u32 hash(const vec3& v){
-        union {f32 f;u32 u;} x,y,z;
-        x.f=(v.x==0.f?0:v.x);
-        y.f=(v.y==0.f?0:v.y);
-        z.f=(v.z==0.f?0:v.z);
-        return murmur_mix(murmur_add(murmur_add(x.u,y.u),z.u));
-    }
-    void set_vert_idx(u32 corner,u32 idx);
-    void remove_if_vert_duplicate(u32 corner);
-    bool is_tri_duplicate(u32 tri_idx);
-    void fixup_tri(u32 tri_idx);
-    bool add_edge_ht(vec3& p0,vec3& p1,u32 idx);
-
-    void calc_tri_quadric(u32 tri_idx);
-    void gather_adj_tris(vec3 p,vector<u32>& tris,bool& lock);
-    f32 evaluate(vec3 p0,vec3 p1,bool merge);
-    void lock_position(vec3 p);
-    void simplify(u32 target_num_tri);
-    void compact();
-
-    void begin_merge(vec3 p);
-    void end_merge();
-};
-
-MeshSimplifierImpl::MeshSimplifierImpl(vec3* _verts,u32 _num_vert,u32* _indexes,u32 _num_index)
+MeshSimplifier::MeshSimplifier(vec3* _verts,u32 _num_vert,u32* _indexes,u32 _num_index)
     :num_vert(_num_vert),num_index(_num_index),num_tri(num_index/3)
     ,verts(_verts),indexes(_indexes)
     ,vert_ht(num_vert),vert_refs(num_vert),corner_ht(num_index)
@@ -140,7 +32,7 @@ MeshSimplifierImpl::MeshSimplifierImpl(vec3* _verts,u32 _num_vert,u32* _indexes,
     }
 }
 
-void MeshSimplifierImpl::lock_position(vec3 p){
+void MeshSimplifier::lock_position(vec3 p){
     for(u32 i:corner_ht[hash(p)]){
         if(verts[indexes[i]]==p){
             flags[i]|=LockMask;
@@ -148,7 +40,7 @@ void MeshSimplifierImpl::lock_position(vec3 p){
     }
 }
 
-bool MeshSimplifierImpl::add_edge_ht(vec3& p0,vec3& p1,u32 idx){
+bool MeshSimplifier::add_edge_ht(vec3& p0,vec3& p1,u32 idx){
     u32 h0=hash(p0),h1=hash(p1);
     if(h0>h1) swap(h0,h1),swap(p0,p1);
     for(u32 i:edge0_ht[h0]){
@@ -160,7 +52,7 @@ bool MeshSimplifierImpl::add_edge_ht(vec3& p0,vec3& p1,u32 idx){
     return true;
 }
 
-void MeshSimplifierImpl::set_vert_idx(u32 corner,u32 idx){
+void MeshSimplifier::set_vert_idx(u32 corner,u32 idx){
     u32& v_idx=indexes[corner];
     assert(v_idx!=~0u);
     assert(vert_refs[v_idx]>0);
@@ -175,7 +67,7 @@ void MeshSimplifierImpl::set_vert_idx(u32 corner,u32 idx){
 }
 
 //将corner赋值为第一个遇到的相同点
-void MeshSimplifierImpl::remove_if_vert_duplicate(u32 corner){
+void MeshSimplifier::remove_if_vert_duplicate(u32 corner){
     u32 v_idx=indexes[corner];
     vec3& v=verts[v_idx];
     for(u32 i:vert_ht[hash(v)]){
@@ -187,7 +79,7 @@ void MeshSimplifierImpl::remove_if_vert_duplicate(u32 corner){
     }
 }
 
-bool MeshSimplifierImpl::is_tri_duplicate(u32 tri_idx){
+bool MeshSimplifier::is_tri_duplicate(u32 tri_idx){
     u32 i0=indexes[tri_idx*3+0],i1=indexes[tri_idx*3+1],i2=indexes[tri_idx*3+2];
     for(u32 i:corner_ht[hash(verts[i0])]){
         if(i!=tri_idx*3){
@@ -198,7 +90,7 @@ bool MeshSimplifierImpl::is_tri_duplicate(u32 tri_idx){
     return false;
 }
 
-void MeshSimplifierImpl::fixup_tri(u32 tri_idx){
+void MeshSimplifier::fixup_tri(u32 tri_idx){
     assert(!tri_removed[tri_idx]);
 
     const vec3& p0=verts[indexes[tri_idx*3+0]];
@@ -226,7 +118,7 @@ void MeshSimplifierImpl::fixup_tri(u32 tri_idx){
     else tri_quadrics[tri_idx]=Quadric(p0,p1,p2);
 }
 
-void MeshSimplifierImpl::gather_adj_tris(vec3 p,vector<u32>& tris,bool& lock){
+void MeshSimplifier::gather_adj_tris(vec3 p,vector<u32>& tris,bool& lock){
     for(u32 i:corner_ht[hash(p)]){
         if(verts[indexes[i]]==p){
             u32 tri_idx=i/3;
@@ -241,7 +133,7 @@ void MeshSimplifierImpl::gather_adj_tris(vec3 p,vector<u32>& tris,bool& lock){
     }
 }
 
-float MeshSimplifierImpl::evaluate(vec3 p0,vec3 p1,bool merge){
+float MeshSimplifier::evaluate(vec3 p0,vec3 p1,bool merge){
     if(p0==p1) return 0.f;
 
     f32 error=0;
@@ -267,10 +159,15 @@ float MeshSimplifierImpl::evaluate(vec3 p0,vec3 p1,bool merge){
         return true;
     };
     
-    if(lock0&&lock1) error+=1e8;
-    if(lock0&&!lock1) p=p0;
-    else if(!lock0&&lock1) p=p1;
-    else if(!q.get(p)) p=(p0+p1)*0.5f;
+    if(lock0&&lock1)
+        error+=1e8;
+    else if(lock0&&!lock1)
+        p=p0;
+    else if(!lock0&&lock1)
+        p=p1;
+    else if(!q.get(p))
+        p=(p0+p1)*0.5f;
+
     if(!is_valid_pos(p)){
         p=(p0+p1)*0.5f;
     }
@@ -333,7 +230,7 @@ float MeshSimplifierImpl::evaluate(vec3 p0,vec3 p1,bool merge){
     return error;
 }
 
-void MeshSimplifierImpl::begin_merge(vec3 p){
+void MeshSimplifier::begin_merge(vec3 p){
     u32 h=hash(p);
     for(u32 i:vert_ht[h]){
         if(verts[i]==p){
@@ -363,7 +260,7 @@ void MeshSimplifierImpl::begin_merge(vec3 p){
     }
 }
 
-void MeshSimplifierImpl::end_merge(){
+void MeshSimplifier::end_merge(){
     for(u32 i:move_vert){
         vert_ht.add(hash(verts[i]),i);
     }
@@ -381,17 +278,20 @@ void MeshSimplifierImpl::end_merge(){
     move_edge.clear();
 }
 
-void MeshSimplifierImpl::simplify(u32 target_num_tri){
+void MeshSimplifier::simplify(u32 target_num_tri){
     tri_quadrics.resize(num_tri);
-    for(u32 i=0;i<num_tri;i++) fixup_tri(i);
+    for (u32 i = 0; i < num_tri; i++)
+        fixup_tri(i);
+
     if(remaining_num_tri<=target_num_tri){
         compact();
         return;
     }
+
     heap.resize(edges.size());
     u32 i=0;
     for(auto& e:edges){
-        f32 error=evaluate(e.first,e.second,false);
+        f32 error = evaluate(e.first, e.second, false);
         heap.add(error,i);
         i++;
     }
@@ -414,15 +314,15 @@ void MeshSimplifierImpl::simplify(u32 target_num_tri){
 
         for(u32 i:reevaluate_edge){
             auto& e=edges[i];
-            f32 error=evaluate(e.first,e.second,false);
-            heap.add(error,i);
+            f32 error1 = evaluate(e.first, e.second, false);
+            heap.add(error1,i);
         }
         reevaluate_edge.clear();
     }
     compact();
 }
 
-void MeshSimplifierImpl::compact(){
+void MeshSimplifier::compact() {
     u32 v_cnt=0;
     for(u32 i=0;i<num_vert;i++){
         if(vert_refs[i]>0){
@@ -443,32 +343,4 @@ void MeshSimplifierImpl::compact(){
         }
     }
     assert(t_cnt==remaining_num_tri);
-}
-
-MeshSimplifier::MeshSimplifier(vec3* verts,u32 num_vert,u32* indexes,u32 num_index){
-    impl=new MeshSimplifierImpl(verts,num_vert,indexes,num_index);
-}
-
-MeshSimplifier::~MeshSimplifier(){
-    if(impl) delete (MeshSimplifierImpl*)impl;
-}
-
-void MeshSimplifier::lock_position(vec3 p){
-    ((MeshSimplifierImpl*)impl)->lock_position(p);
-}
-
-void MeshSimplifier::simplify(u32 target_num_tri){
-    ((MeshSimplifierImpl*)impl)->simplify(target_num_tri);
-}
-
-u32 MeshSimplifier::remaining_num_vert(){
-    return ((MeshSimplifierImpl*)impl)->remaining_num_vert;
-}
-
-u32 MeshSimplifier::remaining_num_tri(){
-    return ((MeshSimplifierImpl*)impl)->remaining_num_tri;
-}
-
-f32 MeshSimplifier::max_error(){
-    return ((MeshSimplifierImpl*)impl)->max_error;
 }

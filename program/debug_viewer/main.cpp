@@ -27,7 +27,7 @@ int main(){
     timer.reset();
     fmt::print("loading mesh: ");
     Mesh mesh;
-    mesh.load("../asset/Font_Reconstructed.stl");
+    mesh.load("../asset/mitsuba2.obj");
     fmt::print("{} us\n",timer.us());
 
     VirtualMesh vm;

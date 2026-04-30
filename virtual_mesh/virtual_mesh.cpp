@@ -44,8 +44,8 @@ void VirtualMesh::build(Mesh& mesh){
     //使用简化器并设置大于三角形数目的目标，去除重复点与三角形
     MeshSimplifier simplifier(pos.data(),pos.size(),idx.data(),idx.size());
     simplifier.simplify(idx.size());
-    pos.resize(simplifier.remaining_num_vert());
-    idx.resize(simplifier.remaining_num_tri()*3);
+    pos.resize(simplifier.remainingNumVert());
+    idx.resize(simplifier.remainingNumTri()*3);
 
     print("{} us\n",timer.us());
     print("verts: {}, tris: {}\n\n",pos.size(),idx.size()/3);

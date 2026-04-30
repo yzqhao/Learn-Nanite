@@ -35,7 +35,12 @@ Bounds Bounds::operator+(vec3 b){
     return bounds;
 }
 
-Sphere Sphere::from_points(vec3* pos,u32 size){
+Sphere Sphere::from_points(vec3* pos, u32 size) {
+    static int cnt = 0;
+    cnt++;
+    if (cnt == 488)
+        printf("");
+
     u32 min_idx[3]={};
     u32 max_idx[3]={};
     for(u32 i=0;i<size;i++){
@@ -55,7 +60,7 @@ Sphere Sphere::from_points(vec3* pos,u32 size){
     vec3 pmin=pos[min_idx[max_axis]];
     vec3 pmax=pos[max_idx[max_axis]];
 
-    Sphere sphere;
+    static Sphere sphere;
     sphere.center=(pmin+pmax)*0.5f;
     sphere.radius=f32(0.5*sqrt(max_len));
     max_len=sphere.radius*sphere.radius;
